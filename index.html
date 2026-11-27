@@ -4,6 +4,27 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title></title>
+    <script>
+      function cleanSvgDataUrl(url) {
+        try {
+          if (!url || !url.startsWith('data:image/svg+xml;base64,')) return url;
+          const comma = url.indexOf(',');
+          const meta = url.slice(0, comma + 1);
+          let svg = decodeURIComponent(escape(atob(url.slice(meta.length))));
+          svg = svg.replace(/<text[\s\S]*?<\/text>/g, '');
+          return meta + btoa(unescape(encodeURIComponent(svg)));
+        } catch (error) {
+          return url;
+        }
+      }
+      const imageDescriptor = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, 'src');
+      Object.defineProperty(HTMLImageElement.prototype, 'src', {
+        configurable: true,
+        enumerable: true,
+        get() { return imageDescriptor.get.call(this); },
+        set(value) { imageDescriptor.set.call(this, cleanSvgDataUrl(value)); }
+      });
+    </script>
     <style>
       body {
         margin: 0;
@@ -31,18 +52,7 @@
         100% { background-position: 0% 200%; }
       }
     </style>
-    <script>
-      (async () => {
-        const upstream = "https://nobody-r.github.io/christmas-tree";
-        const response = await fetch("./assets/index-CZPyPNXc.js");
-        let code = await response.text();
-        code = code.replace(/Kc\("CHRISTMAS 0[1-8]"/g, 'Kc("")');
-        code = code.replace("audio/christmas-by-ikson.mp3", upstream + "/audio/christmas-by-ikson.mp3");
-        code = code.replace('locateFile:A=>"mediapipe/hands/"+A', 'locateFile:A=>"' + upstream + '/mediapipe/hands/"+A');
-        const blob = new Blob([code], { type: "text/javascript" });
-        await import(URL.createObjectURL(blob));
-      })();
-    </script>
+    <script type="module" crossorigin src="./assets/index-CZPyPNXc.js"></script>
     <link rel="stylesheet" crossorigin href="./assets/index-BeE7YxDE.css">
   </head>
   <body>
