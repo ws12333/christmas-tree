@@ -4,7 +4,6 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title></title>
-    <!-- Scene assets are bundled locally; MediaPipe loads on demand. -->
     <style>
       body {
         margin: 0;
@@ -32,7 +31,18 @@
         100% { background-position: 0% 200%; }
       }
     </style>
-    <script type="module" crossorigin src="./assets/index-CZPyPNXc.js"></script>
+    <script>
+      (async () => {
+        const upstream = "https://nobody-r.github.io/christmas-tree";
+        const response = await fetch("./assets/index-CZPyPNXc.js");
+        let code = await response.text();
+        code = code.replace(/Kc\("CHRISTMAS 0[1-8]"/g, 'Kc("")');
+        code = code.replace("audio/christmas-by-ikson.mp3", upstream + "/audio/christmas-by-ikson.mp3");
+        code = code.replace('locateFile:A=>"mediapipe/hands/"+A', 'locateFile:A=>"' + upstream + '/mediapipe/hands/"+A');
+        const blob = new Blob([code], { type: "text/javascript" });
+        await import(URL.createObjectURL(blob));
+      })();
+    </script>
     <link rel="stylesheet" crossorigin href="./assets/index-BeE7YxDE.css">
   </head>
   <body>
