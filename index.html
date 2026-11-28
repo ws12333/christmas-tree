@@ -1,61 +1,94 @@
 <!DOCTYPE html>
 <html lang="zh-CN">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title></title>
-    <script>
-      function cleanSvgDataUrl(url) {
-        try {
-          if (!url || !url.startsWith('data:image/svg+xml;base64,')) return url;
-          const comma = url.indexOf(',');
-          const meta = url.slice(0, comma + 1);
-          let svg = decodeURIComponent(escape(atob(url.slice(meta.length))));
-          svg = svg.replace(/<text[\s\S]*?<\/text>/g, '');
-          return meta + btoa(unescape(encodeURIComponent(svg)));
-        } catch (error) {
-          return url;
-        }
-      }
-      const imageDescriptor = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, 'src');
-      Object.defineProperty(HTMLImageElement.prototype, 'src', {
-        configurable: true,
-        enumerable: true,
-        get() { return imageDescriptor.get.call(this); },
-        set(value) { imageDescriptor.set.call(this, cleanSvgDataUrl(value)); }
-      });
-    </script>
-    <style>
-      body {
-        margin: 0;
-        overflow: hidden;
-        background-color: #070b18;
-        font-family: 'Noto Serif SC', 'Playfair Display', serif;
-      }
-      canvas {
-        touch-action: none;
-      }
-      .font-display {
-        font-family: 'Playfair Display', 'Noto Serif SC', serif;
-      }
-      .custom-scrollbar::-webkit-scrollbar { width: 4px; }
-      .custom-scrollbar::-webkit-scrollbar-track { background: rgba(255,255,255,0.03); }
-      .custom-scrollbar::-webkit-scrollbar-thumb { background: rgba(255,217,138,0.35); border-radius: 2px; }
-      @keyframes shimmer {
-        0%, 100% { opacity: 0.55; }
-        50% { opacity: 1; }
-      }
-      .shimmer { animation: shimmer 3s ease-in-out infinite; }
-      .ui-text, #root h1, #root h3, #root p, #root span, #root label { color: transparent !important; }
-      @keyframes snowfall-gradient {
-        0% { background-position: 0% 0%; }
-        100% { background-position: 0% 200%; }
-      }
-    </style>
-    <script type="module" crossorigin src="./assets/index-CZPyPNXc.js"></script>
-    <link rel="stylesheet" crossorigin href="./assets/index-BeE7YxDE.css">
-  </head>
-  <body>
-    <div id="root"></div>
-  </body>
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<title>手势控制圣诞树</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  html,body { height:100%; overflow:hidden; background:radial-gradient(ellipse at 50% 30%,#14203f 0%,#070b18 70%); touch-action:none; font-family:"Playfair Display","Noto Serif SC",serif; }
+  canvas { display:block; width:100%; height:100%; }
+  #hud { position:fixed; top:16px; left:16px; right:16px; display:flex; justify-content:space-between; align-items:flex-start; pointer-events:none; z-index:10; }
+  .panel { background:rgba(10,14,30,.62); border:1px solid rgba(255,255,255,.15); backdrop-filter:blur(12px); border-radius:16px; padding:12px 14px; color:#fff; pointer-events:auto; }
+  #status { font-size:14px; color:#ffd98a; min-width:120px; }
+  #handPreview { position:fixed; right:16px; bottom:16px; width:220px; height:165px; border-radius:16px; overflow:hidden; border:1px solid rgba(255,255,255,.18); background:#0a0e1e; z-index:10; }
+  #handPreview video, #handPreview canvas { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; }
+  #startBtn { border:0; color:#13203a; background:#ffd98a; border-radius:12px; padding:10px 14px; font-weight:700; cursor:pointer; }
+  #startBtn.off { background:rgba(255,255,255,.18); color:#fff; }
+  .hint { margin-top:8px; font-size:12px; color:rgba(255,255,255,.72); line-height:1.5; }
+</style>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/control_utils/control_utils.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+</head>
+<body>
+<canvas id="scene"></canvas>
+<div id="hud">
+  <div class="panel">
+    <div id="status">等待开启摄像头手势识别…</div>
+    <div class="hint">张开手掌：旋转视角；捏合：缩放；无手入镜：待机。</div>
+  </div>
+  <button id="startBtn" class="off">开启手势</button>
+</div>
+<div id="handPreview">
+  <video id="inputVideo" playsinline muted></video>
+  <canvas id="outputCanvas"></canvas>
+</div>
+<script>
+(() => {
+  const canvas = document.getElementById('scene');
+  const ctx = canvas.getContext('2d');
+  const video = document.getElementById('inputVideo');
+  const out = document.getElementById('outputCanvas');
+  const octx = out.getContext('2d');
+  const statusEl = document.getElementById('status');
+  const startBtn = document.getElementById('startBtn');
+  let W, H, camDist = 13, camHeight = 6.0, pitch = -0.22, rotY = 0, velY = 0;
+  let dragging = false, lastX = 0; const pointers = new Map(); let mouse = { x:-999, y:-999 };
+  let snowOn = true, colorScheme = 0, particles = [], flakes = [];
+  const TREE_HEIGHT = 12.0, TREE_POINTS = 9000, GROUND_POINTS = 700, STAR_POINTS = 300, HEART_POINTS = 260;
+  const hand = { x:.5, y:.5, present:false, gesture:'IDLE' }; let hands = null, camera = null, trackingOn = false;
+  const schemes = [
+    [[255,255,255],[255,120,150],[255,210,120],[120,210,255],[190,150,255]],
+    [[255,80,80],[255,210,90],[110,230,170],[120,180,255],[255,150,200]],
+    [[255,230,150],[200,255,200],[180,220,255],[255,190,230],[230,200,255]]
+  ];
+  const rand=(a,b)=>a+Math.random()*(b-a), pick=a=>a[Math.floor(Math.random()*a.length)];
+  function makeParticle(x,y,z,color){ return { home:[x,y,z], cur:[x,y,z], color }; }
+  function genTree(){ const pts=[], loops=9, spiralN=Math.floor(TREE_POINTS*.7);
+    for(let i=0;i<spiralN;i++){ const u=Math.random(), h=Math.pow(u,1.6), y=TREE_HEIGHT*h+.2; let baseR=Math.pow(1-h,1.1)*3.2; const bw=Math.max(0,Math.sin((h*5.8+.15)*Math.PI*2)); baseR*=1+.65*bw; const t=u*loops*Math.PI*2, angle=t+rand(-.22,.22), r=baseR*rand(.85,1.08); const mid=Math.max(.15,1-Math.abs(h-.55)*1.5); let g=Math.min(255,155+Math.floor(90*mid)+Math.floor(rand(-15,20))), b=Math.min(255,185+Math.floor(70*mid)+Math.floor(rand(-15,35))); const color=Math.random()<.08?[255,255-Math.floor(rand(0,35)),230+Math.floor(rand(0,25))]:[255,g,b]; pts.push(makeParticle(Math.cos(angle)*r,y,Math.sin(angle)*r,color)); }
+    const fillN=TREE_POINTS-spiralN; for(let i=0;i<fillN;i++){ const h=Math.pow(Math.random(),1.9), y=TREE_HEIGHT*h+.2+rand(-.08,.08); let baseR=Math.pow(1-h,1.1)*4.3; const bw=Math.max(0,Math.sin((h*5.8+.15)*Math.PI*2)); baseR*=1+.65*bw; const r=baseR*Math.sqrt(Math.random()), angle=Math.random()*Math.PI*2; pts.push(makeParticle(Math.cos(angle)*r,y,Math.sin(angle)*r,[255,Math.floor(rand(165,225)),Math.floor(rand(190,250))])); } return pts; }
+  function genGround(){ const pts=[], rings=[4.6,6,7.4,8.8,10.2,11.4]; for(let i=0;i<GROUND_POINTS;i++){ const ring=pick(rings), r=ring+(Math.random()-.5)*.6, th=Math.random()*Math.PI*2; const c=Math.random()<.15?Math.floor(rand(235,255)):Math.floor(rand(190,235)); pts.push(makeParticle(Math.cos(th)*r,-.25,Math.sin(th)*r,[c,c,255])); } return pts; }
+  function genStars(){ const pts=[]; for(let i=0;i<STAR_POINTS;i++){ const base=Math.floor(rand(215,255)); pts.push(makeParticle(rand(-18,18),rand(3,18),rand(-18,18),[base,base,255])); } return pts; }
+  function genHeart(){ const pts=[], scale=.9, topY=TREE_HEIGHT+.05; while(pts.length<HEART_POINTS){ const x=rand(-1.3,1.3), y=rand(-1.4,1.4); const f=Math.pow(x*x+y*y-1,3)-x*x*Math.pow(y,3); if(f<=0){ const dist=Math.hypot(x,y), factor=Math.max(.35,1.15-.5*dist); const g=Math.max(120,Math.min(255,Math.floor(130*factor+80))), b=Math.max(120,Math.min(255,Math.floor(190*factor+70))); pts.push(makeParticle(x*scale*.8,topY+(y+1)*scale*.5,rand(-.18,.18),[255,g,b])); } } return pts; }
+  function initFlakes(){ flakes=[]; for(let i=0;i<14;i++){ const x=rand(0,W), y=rand(-80,-10), radius=rand(8,14), speed=rand(26,40), travel=H+80-y, life=travel/speed; flakes.push([x,y,radius,speed,life,life]); } }
+  function project(p){ const x=p[0]*Math.cos(rotY)-p[2]*Math.sin(rotY), z=p[0]*Math.sin(rotY)+p[2]*Math.cos(rotY); const cosP=Math.cos(pitch), sinP=Math.sin(pitch), yp=p[1]*cosP-z*sinP; let zp=p[1]*sinP+z*cosP; zp+=camDist; const yp2=yp-camHeight; if(zp<=.1) return null; const f=(H*.6)/zp; return [W/2+x*f, H*.52-yp2*f, zp]; }
+  function burst(sx,sy){ const scheme=schemes[colorScheme]; for(let i=0;i<60;i++){ const a=Math.random()*Math.PI*2, sp=rand(1.5,5), c=pick(scheme); particles.push({x:sx,y:sy,vx:Math.cos(a)*sp,vy:Math.sin(a)*sp,life:rand(.6,1.2),max:1.2,color:c,r:rand(2,4)}); } }
+  canvas.addEventListener('pointerdown', e => { pointers.set(e.pointerId,{x:e.clientX,y:e.clientY}); mouse.x=e.clientX; mouse.y=e.clientY; if(pointers.size===1){ dragging=true; lastX=e.clientX; } canvas.setPointerCapture(e.pointerId); });
+  canvas.addEventListener('pointermove', e => { mouse.x=e.clientX; mouse.y=e.clientY; if(pointers.has(e.pointerId)) pointers.set(e.pointerId,{x:e.clientX,y:e.clientY}); if(dragging&&pointers.size===1){ velY=(e.clientX-lastX)*.005; rotY+=velY; lastX=e.clientX; } else if(pointers.size===2){ const p=[...pointers.values()], d=Math.hypot(p[0].x-p[1].x,p[0].y-p[1].y); camDist=Math.max(7,Math.min(20,camDist+(d-(canvas._lastPinch||d))*.02)); canvas._lastPinch=d; } });
+  canvas.addEventListener('pointerup', e => { pointers.delete(e.pointerId); if(pointers.size===0) dragging=false; canvas._lastPinch=null; });
+  canvas.addEventListener('pointercancel', e => { pointers.delete(e.pointerId); dragging=false; });
+  canvas.addEventListener('dblclick', () => colorScheme=(colorScheme+1)%schemes.length); canvas.addEventListener('click', e => burst(e.clientX,e.clientY));
+  window.addEventListener('keydown', e => { if(e.code==='Space'){ e.preventDefault(); snowOn=!snowOn; } });
+  function onResults(results){ octx.save(); octx.clearRect(0,0,out.width,out.height); octx.drawImage(results.image,0,0,out.width,out.height);
+    if(results.multiHandLandmarks && results.multiHandLandmarks.length>0){ const lm=results.multiHandLandmarks[0]; window.drawConnectors(octx,lm,HAND_CONNECTIONS,{color:'#00ff00',lineWidth:2}); window.drawLandmarks(octx,lm,{color:'#ff0000',lineWidth:1}); const wrist=lm[0], thumb=lm[4], index=lm[8], refs=[4,8,12,16,20]; let spread=0; for(const id of refs){ const p=lm[id]; spread+=Math.hypot(p.x-wrist.x,p.y-wrist.y); } spread/=5; const pinch=Math.hypot(thumb.x-index.x,thumb.y-index.y); let gesture='HOVER'; if(spread>.28) gesture='OPEN'; else if(pinch<.08) gesture='PINCH'; hand.x=1-index.x; hand.y=index.y; hand.present=true; hand.gesture=gesture; statusEl.textContent = gesture==='OPEN' ? '张开手掌：旋转视角' : gesture==='PINCH' ? '捏合：缩放圣诞树' : '手势识别中…'; } else { hand.present=false; hand.gesture='IDLE'; statusEl.textContent='未检测到手，请把手放入画面'; } octx.restore(); }
+  async function startTracking(){ if(trackingOn) return; if(typeof window.Hands==='undefined'){ statusEl.textContent='手势模型未加载'; return; } hands=new window.Hands({ locateFile: file => 'https://cdn.jsdelivr.net/npm/@mediapipe/hands/'+file }); hands.setOptions({ maxNumHands:1, modelComplexity:1, minDetectionConfidence:.5, minTrackingConfidence:.5 }); hands.onResults(onResults); camera=new Camera(video,{ onFrame: async()=>{ await hands.send({image:video}); }, width:640, height:480 }); await camera.start(); trackingOn=true; startBtn.classList.remove('off'); startBtn.textContent='关闭手势'; statusEl.textContent='手势识别已开启'; }
+  startBtn.addEventListener('click', async () => { if(!trackingOn){ try{ await startTracking(); }catch(err){ statusEl.textContent='摄像头/模型启动失败：'+(err&&err.message||err); } } else { trackingOn=false; camera&&camera.stop(); hands&&hands.close(); startBtn.classList.add('off'); startBtn.textContent='开启手势'; statusEl.textContent='手势识别已关闭'; } });
+  function resize(){ W=canvas.width=window.innerWidth; H=canvas.height=window.innerHeight; out.width=220; out.height=165; initFlakes(); }
+  let tree=genTree(), ground=genGround(), stars=genStars(), heart=genHeart(); const all=tree.concat(ground,stars,heart);
+  let last=performance.now(); function frame(now){ const dt=(now-last)/1000; last=now;
+    if(hand.present && hand.gesture==='OPEN'){ rotY += (hand.x-.5)*.04; } if(hand.present && hand.gesture==='PINCH'){ camDist = Math.max(7, Math.min(20, camDist - (hand.y-.5)*.08)); }
+    ctx.fillStyle='#070b18'; ctx.fillRect(0,0,W,H); if(snowOn){ for(const fl of flakes){ fl[1]+=fl[3]*dt; fl[4]-=dt; if(fl[4]<=0||fl[1]>H+50){ fl[0]=rand(0,W); fl[1]=rand(-80,-10); fl[2]=rand(10,16); fl[3]=rand(26,40); const tr=H+80-fl[1]; fl[5]=tr/fl[3]; fl[4]=fl[5]; } } }
+    const halo=ctx.createRadialGradient(W/2,H*.5,10,W/2,H*.5,Math.min(W,H)*.42); halo.addColorStop(0,'rgba(120,180,255,.20)'); halo.addColorStop(1,'rgba(120,180,255,0)'); ctx.fillStyle=halo; ctx.fillRect(0,0,W,H); ctx.restore();
+    const drawList=[]; for(const p of all){ const pr=project(p.cur); if(pr){ const size=Math.max(1,Math.floor(3.6-pr[2]*.13)); drawList.push([pr[2],pr[0],pr[1],size,p.color]); } } drawList.sort((a,b)=>b[0]-a[0]);
+    for(const d of drawList){ if(d[1]>=0&&d[1]<W&&d[2]>=0&&d[2]<H){ const near=Math.hypot(d[1]-mouse.x,d[2]-mouse.y)<26; ctx.fillStyle=near?'rgba(255,255,255,.95)':`rgb(${d[4][0]},${d[4][1]},${d[4][2]})`; ctx.beginPath(); ctx.arc(d[1],d[2],d[3],0,Math.PI*2); ctx.fill(); } }
+    const giftColors=['#ff5f9e','#ffd166','#4cc9f0','#b388ff','#06d6a0']; const baseY=H*.9; for(let i=0;i<5;i++){ const gw=Math.min(34,W*.09), gh=gw*.82, gx=W/2+(i-2)*Math.min(54,W*.13); ctx.save(); ctx.fillStyle=giftColors[i%giftColors.length]; ctx.fillRect(gx-gw/2,baseY-gh,gw,gh); ctx.fillStyle='rgba(255,255,255,.9)'; ctx.fillRect(gx-gw/7,baseY-gh,gw/3.5,gh); ctx.fillRect(gx-gw/2,baseY-gh/2-3,gw,7); ctx.restore(); }
+    particles=particles.filter(p=>p.life>0); for(const p of particles){ p.x+=p.vx; p.y+=p.vy; p.vy+=.05; p.life-=dt; ctx.save(); ctx.globalAlpha=Math.max(0,p.life/p.max); ctx.fillStyle=`rgb(${p.color[0]},${p.color[1]},${p.color[2]})`; ctx.shadowColor=ctx.fillStyle; ctx.shadowBlur=10; ctx.beginPath(); ctx.arc(p.x,p.y,p.r,0,Math.PI*2); ctx.fill(); ctx.restore(); }
+    if(snowOn){ for(const fl of flakes){ const [x,y,r,,life,maxLife]=fl; let alpha=255; const ph=life/maxLife; if(ph<=.3) alpha=Math.max(0,Math.floor(255*(ph/.3))); ctx.save(); ctx.globalAlpha=alpha/255; ctx.fillStyle='#fff'; for(const lr of [r*1.3,r,r*.75,r*.55,r*.45]){ ctx.beginPath(); ctx.arc(x,y,Math.max(1,lr),0,Math.PI*2); ctx.fill(); } ctx.restore(); } }
+    ctx.save(); const grd=ctx.createRadialGradient(mouse.x,mouse.y,0,mouse.x,mouse.y,90); grd.addColorStop(0,'rgba(255,255,255,.18)'); grd.addColorStop(1,'rgba(255,255,255,0)'); ctx.fillStyle=grd; ctx.fillRect(0,0,W,H); ctx.restore(); requestAnimationFrame(frame); }
+  resize(); requestAnimationFrame(frame);
+})();
+</script>
+</body>
 </html>
